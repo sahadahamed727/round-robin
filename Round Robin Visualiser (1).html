@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Round Robin Visualiser</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f3f6f4;--sf:#fff;--tx:#15262b;--mu:#5b6f74;--bd:#cfdad7;--ac:#0f766e;--cs:#9aa7a9;--p1:#2a7f9e;--p2:#d08a2e;--p3:#5f8a2f;--p4:#8a5fb0}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1b1d;--sf:#17282b;--tx:#e6f0ee;--mu:#93a9ad;--bd:#2c4549;--ac:#4fd1c5;--cs:#5d7175}}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:12px}
+h1{font-size:22px;margin:4px 0}h2{font-size:16px;margin:0 0 8px}
+.sub{color:var(--mu);margin:0 0 12px}
+.card{background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:12px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+button,select,input{font:inherit;color:var(--tx);background:var(--sf);border:1px solid var(--bd);border-radius:7px;padding:6px 10px}
+button{cursor:pointer}button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+input[type=number]{width:64px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:5px 8px;border-bottom:1px solid var(--bd);text-align:right;white-space:nowrap}
+th:first-child,td:first-child,td.l,th.l{text-align:left}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+#slider{width:100%}
+.now{font-size:17px;font-weight:600}
+.q{display:flex;gap:4px;min-height:30px;align-items:center;flex-wrap:wrap}
+.chip{padding:3px 9px;border-radius:6px;color:#fff;font-weight:600;font-size:13px}
+.bar{height:16px;border-radius:4px;display:flex;align-items:center;margin:3px 0}
+.bar span{font-size:12px;color:#fff;padding-left:6px;white-space:nowrap}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:640px){.cols{grid-template-columns:1fr}}
+.good{color:var(--ac);font-weight:600}
+svg text{fill:var(--tx);font:11px system-ui,sans-serif}
+.rem{height:10px;background:var(--bd);border-radius:5px;overflow:hidden;width:90px;display:inline-block;vertical-align:middle}
+.rem i{display:block;height:100%}
+</style></head><body>
+<h1>Round Robin visualiser</h1>
+<p class="sub">Pick an activity, edit the numbers, then play or drag the slider to see what the CPU does in every millisecond.</p>
+<div class="tabs"><button id="t1" class="on">Activity 1: no overhead</button><button id="t2">Activity 2: with overhead</button></div>
+
+<div class="card"><h2 id="wl"></h2>
+<div class="scroll"><table id="inp"></table></div>
+<div class="row" style="margin-top:10px">
+<label>Quantum A <input type="number" id="qa" min="1"></label>
+<label>Quantum B <input type="number" id="qb" min="1"></label>
+<label>Switch cost (ms) <input type="number" id="ov" min="0"></label>
+</div></div>
+
+<div class="card"><h2>Millisecond by millisecond</h2>
+<div class="row" style="margin-bottom:8px">
+<button id="prev" aria-label="Back one ms">◀</button><button id="play">Play</button><button id="next" aria-label="Forward one ms">▶</button>
+<label>Walk through <select id="which"><option value="0">Quantum A</option><option value="1">Quantum B</option></select></label>
+<label>Speed <select id="spd"><option value="1000">1 ms / second</option><option value="500" selected>2 ms / second</option><option value="200">5 ms / second</option></select></label>
+</div>
+<input type="range" id="slider" min="0" value="0" aria-label="Time">
+<p class="now" id="now"></p>
+<p id="why" class="sub"></p>
+<div class="cols"><div><b>Ready queue</b><div class="q" id="rq"></div></div><div><b>CPU</b><div class="q" id="cpu"></div></div></div>
+<div class="scroll" style="margin-top:8px"><table id="live"></table></div></div>
+
+<div class="card"><h2>Gantt chart, quantum A</h2><p class="sub">Click anywhere on a chart to jump to that millisecond. Hover a block for details.</p><div class="scroll" id="ga"></div></div>
+<div class="card"><h2>Gantt chart, quantum B</h2><div class="scroll" id="gb"></div></div>
+
+<div class="card"><h2>Per-process results</h2><div class="cols"><div class="scroll" id="ra"></div><div class="scroll" id="rb"></div></div></div>
+<div class="card"><h2>Comparison</h2><div class="scroll" id="cmp"></div><div id="bars" style="margin-top:10px"></div><p id="verdict"></p></div>
+
+<script>
+const COL=['var(--p1)','var(--p2)','var(--p3)','var(--p4)'];
+const ACT={1:{wl:'Smart municipal control centre (SDG 6, 11, 12)',n:['Water-quality monitoring','Waste-collection scheduling','Traffic-pollution analysis','Public energy-use monitoring'],a:[0,1,2,3],b:[5,3,4,2],qa:2,qb:3,ov:0},
+2:{wl:'Climate emergency response centre (SDG 11, 13)',n:['Flood-warning analysis','Air-quality alert generation','Evacuation route update','Renewable-grid status monitoring'],a:[0,1,2,3],b:[5,4,3,2],qa:2,qb:4,ov:1}};
+let act=1,P=[],S=[],t=0,timer=null,which=0;
+const $=id=>document.getElementById(id);
+
+function sim(q,ov){
+ const n=P.length,rem=P.map(p=>p.b),first=Array(n).fill(null),ct=Array(n).fill(0),added=Array(n).fill(false),queue=[],segs=[];
+ let t=0,last=null,sw=0,left=n;
+ const add=u=>{P.map((p,i)=>i).sort((x,y)=>P[x].a-P[y].a||x-y).forEach(i=>{if(!added[i]&&P[i].a<=u){added[i]=true;queue.push(i)}})};
+ add(0);
+ while(left>0){
+  if(!queue.length){const na=Math.min(...P.filter((p,i)=>!added[i]).map(p=>p.a));segs.push({k:'idle',s:t,e:na,qs:[]});t=na;add(t);continue}
+  const p=queue.shift();
+  if(last!==null&&last!==p){sw++;if(ov>0){segs.push({k:'cs',s:t,e:t+ov,from:last,to:p,qs:queue.slice()});t+=ov;add(t)}}
+  const r=Math.min(q,rem[p]);
+  segs.push({k:'run',p,s:t,e:t+r,qs:queue.slice()});
+  if(first[p]===null)first[p]=t;
+  t+=r;rem[p]-=r;add(t);
+  if(rem[p]>0)queue.push(p);else{ct[p]=t;left--}
+  last=p;
+ }
+ const rows=P.map((p,i)=>({ct:ct[i],tat:ct[i]-p.a,wt:ct[i]-p.a-p.b,rt:first[i]-p.a}));
+ const avg=k=>rows.reduce((s,r)=>s+r[k],0)/n,end=Math.max(...ct),busy=P.reduce((s,p)=>s+p.b,0);
+ return{q,ov,segs,rows,end,sw,over:sw*ov,atat:avg('tat'),awt:avg('wt'),art:avg('rt'),maxrt:Math.max(...rows.map(r=>r.rt)),eff:busy/end*100};
+}
+const nm=i=>'P'+(i+1);
+const chip=i=>`<span class="chip" style="background:${COL[i]}">${nm(i)}</span>`;
+const f=x=>Number.isInteger(x)?x:x.toFixed(2);
+
+function build(){
+ P=ACT[act].n.map((_,i)=>({a:+$('a'+i).value,b:+$('b'+i).value}));
+ const q=[Math.max(1,+$('qa').value),Math.max(1,+$('qb').value)],ov=Math.max(0,+$('ov').value);
+ S=q.map(x=>sim(x,ov));
+ const m=Math.max(...S.map(s=>s.end));
+ $('slider').max=m;if(t>m)t=m;
+ $('ga').innerHTML=gantt(S[0]);$('gb').innerHTML=gantt(S[1]);
+ $('ra').innerHTML=rtab(S[0],'A');$('rb').innerHTML=rtab(S[1],'B');
+ cmp();render();
+}
+function gantt(s){
+ const U=30,W=s.end*U+20,H=84;let o=`<svg width="${W}" height="${H}" data-end="${s.end}">`;
+ s.segs.forEach(g=>{const x=g.s*U+10,w=(g.e-g.s)*U;
+  if(g.k==='run')o+=`<g><title>${nm(g.p)}: ${g.s}–${g.e} ms (${g.e-g.s} ms)</title><rect x="${x}" y="8" width="${w}" height="40" rx="4" fill="${COL[g.p]}" stroke="var(--sf)"/><text x="${x+w/2}" y="33" text-anchor="middle" style="fill:#fff;font-weight:600;font-size:13px">${nm(g.p)}</text></g>`;
+  else if(g.k==='cs')o+=`<g><title>Context switch ${nm(g.from)}→${nm(g.to)}: ${g.s}–${g.e} ms</title><rect x="${x}" y="8" width="${w}" height="40" fill="var(--cs)" stroke="var(--sf)"/><text x="${x+w/2}" y="33" text-anchor="middle" style="fill:#fff;font-size:10px">CS</text></g>`;
+  else o+=`<rect x="${x}" y="8" width="${w}" height="40" fill="none" stroke="var(--bd)" stroke-dasharray="3"/>`;});
+ for(let i=0;i<=s.end;i++)o+=`<line x1="${i*U+10}" x2="${i*U+10}" y1="48" y2="54" stroke="var(--mu)"/><text x="${i*U+10}" y="68" text-anchor="middle">${i}</text>`;
+ return o+`<rect class="cur" x="10" y="4" width="${U}" height="48" fill="none" stroke="var(--tx)" stroke-width="2.5" rx="3" pointer-events="none"/></svg>`;
+}
+function rtab(s,l){
+ let h=`<table><tr><th>${l}: q=${s.q}</th><th>CT</th><th>TAT</th><th>WT</th><th>RT</th></tr>`;
+ s.rows.forEach((r,i)=>h+=`<tr><td><span class="dot" style="background:${COL[i]}"></span>${nm(i)}</td><td>${r.ct}</td><td>${r.tat}</td><td>${r.wt}</td><td>${r.rt}</td></tr>`);
+ return h+`<tr><td><b>Average</b></td><td></td><td><b>${f(s.atat)}</b></td><td><b>${f(s.awt)}</b></td><td><b>${f(s.art)}</b></td></tr></table>`;
+}
+function cmp(){
+ const [A,B]=S,R=[['Avg turnaround (ms)','atat',0],['Avg waiting (ms)','awt',0],['Avg response (ms)','art',0],['Worst response (ms)','maxrt',0],['Context switches','sw',0],['Total switch overhead (ms)','over',0],['Total time (ms)','end',0],['CPU efficiency (%)','eff',1]];
+ let h=`<table><tr><th>Metric</th><th>A: q=${A.q}</th><th>B: q=${B.q}</th><th>Better</th></tr>`;
+ R.forEach(([n,k,hi])=>{const a=A[k],b=B[k],w=Math.abs(a-b)<1e-9?'tie':((hi?a>b:a<b)?'A':'B');h+=`<tr><td>${n}</td><td class="${w=='A'?'good':''}">${f(a)}</td><td class="${w=='B'?'good':''}">${f(b)}</td><td>${w}</td></tr>`});
+ $('cmp').innerHTML=h+'</table>';
+ const mx=Math.max(A.awt,B.awt,A.art,B.art,A.sw,B.sw,1);
+ const bar=(l,a,b)=>`<div><b>${l}</b>`+[[a,'A',A.q],[b,'B',B.q]].map(([v,n,q])=>`<div class="bar" style="width:${Math.max(8,v/mx*100)}%;background:${n=='A'?'var(--p1)':'var(--p2)'}"><span>${n} (q=${q}): ${f(v)}</span></div>`).join('')+'</div>';
+ $('bars').innerHTML=bar('Average waiting time',A.awt,B.awt)+bar('Average response time',A.art,B.art)+bar('Context switches',A.sw,B.sw);
+ const lw=A.awt<B.awt?A:B.awt<A.awt?B:null,ls=A.sw<B.sw?A:B.sw<A.sw?B:null,lr=A.art<B.art?A:B.art<A.art?B:null;
+ $('verdict').innerHTML=`<b>Reading the numbers:</b> ${lw?`q=${lw.q} gives the lower average waiting time. `:'Waiting time is tied. '}${lr?`q=${lr.q} answers each process sooner (lower response time). `:''}${ls?`q=${ls.q} switches less often`+(A.ov?`, saving ${Math.abs(A.over-B.over)} ms of overhead and lifting CPU efficiency to ${f(Math.max(A.eff,B.eff))}%.`:'.'):'Both switch equally often.'} Pick the quantum whose waiting and response times you can accept, then prefer the one with fewer switches.`;
+}
+function render(){
+ const s=S[which],T=s.end;$('slider').value=t;
+ document.querySelectorAll('.cur').forEach((c,i)=>{c.setAttribute('x',Math.min(t,S[i].end-1)*30+10)});
+ if(t>=T){$('now').textContent=`t = ${t} ms: all processes finished`;$('why').textContent=`Everything completed at ${T} ms.`;$('rq').innerHTML='–';$('cpu').innerHTML='Idle';table(s,T);return}
+ const g=s.segs.find(g=>t>=g.s&&t<g.e);
+ const q=g.qs.slice();P.forEach((p,i)=>{if(p.a>g.s&&p.a<=t&&!q.includes(i))q.push(i)});
+ const arr=P.map((p,i)=>p.a===t&&t>0?nm(i):null).filter(Boolean);
+ let msg,cpu;
+ const done=s.segs.filter(x=>x.k==='run'&&x.e===t).map(x=>x).filter(x=>s.rows[x.p].ct===t).map(x=>nm(x.p));
+ if(g.k==='run'){const used=s.segs.filter(x=>x.k==='run'&&x.p===g.p&&x.e<=t).reduce((z,x)=>z+x.e-x.s,0)+(t-g.s);
+  const r=P[g.p].b-used,fin=g.s+Math.ceil(0)||0;
+  cpu=chip(g.p)+` running, slice ms ${t-g.s+1} of ${g.e-g.s}`;
+  msg=`${nm(g.p)} runs during ${t}–${t+1} ms. ${r===0?nm(g.p)+' finishes at the end of this ms.':(t+1===g.e?'Its quantum ends here, so it goes to the back of the queue.':'Quantum continues.')}`}
+ else if(g.k==='cs'){cpu=`<span class="chip" style="background:var(--cs)">Context switch ${nm(g.from)}→${nm(g.to)}</span>`;msg=`CPU saves ${nm(g.from)} and loads ${nm(g.to)}. No useful work happens in this ms.`}
+ else{cpu='Idle';msg='Nothing has arrived yet, so the CPU waits.'}
+ if(arr.length)msg+=` ${arr.join(', ')} arrived at ${t} ms and joined the ready queue.`;
+ if(done.length)msg+=` ${done.join(', ')} completed at ${t} ms.`;
+ $('now').textContent=`t = ${t} ms`;$('why').textContent=msg;$('cpu').innerHTML=cpu;
+ $('rq').innerHTML=q.length?q.map(chip).join('→'):'empty';
+ table(s,t,g);
+}
+function table(s,t,g){
+ let h='<tr><th>Process</th><th>Arrives</th><th>Burst</th><th>Remaining</th><th>State</th></tr>';
+ P.forEach((p,i)=>{let used=0;s.segs.forEach(x=>{if(x.k==='run'&&x.p===i)used+=Math.max(0,Math.min(x.e,t)-x.s)});
+  const r=p.b-used;let st=p.a>t?'not arrived':r===0?'done':(g&&g.k==='run'&&g.p===i)?'running':'waiting';
+  h+=`<tr><td><span class="dot" style="background:${COL[i]}"></span>${nm(i)}</td><td>${p.a}</td><td>${p.b}</td><td><span class="rem"><i style="width:${r/p.b*100}%;background:${COL[i]}"></i></span> ${r}</td><td class="l">${st}</td></tr>`});
+ $('live').innerHTML=h;
+}
+function load(n){
+ act=n;const c=ACT[n];$('t1').className=n==1?'on':'';$('t2').className=n==2?'on':'';
+ $('wl').textContent=c.wl;$('qa').value=c.qa;$('qb').value=c.qb;$('ov').value=c.ov;
+ let h='<tr><th>Process</th><th class="l">Task</th><th>Arrival (ms)</th><th>Burst (ms)</th></tr>';
+ c.n.forEach((x,i)=>h+=`<tr><td><span class="dot" style="background:${COL[i]}"></span>P${i+1}</td><td class="l">${x}</td><td><input type="number" id="a${i}" min="0" value="${c.a[i]}"></td><td><input type="number" id="b${i}" min="1" value="${c.b[i]}"></td></tr>`);
+ $('inp').innerHTML=h;t=0;stop();build();
+ document.querySelectorAll('input[type=number]').forEach(e=>e.oninput=()=>{t=0;build()});
+}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+$('play').onclick=()=>{if(timer)return stop();if(t>=S[which].end)t=0;$('play').textContent='Pause';
+ const tick=()=>{if(t>=S[which].end){stop();return}t++;render()};
+ timer=setInterval(tick,+$('spd').value);render()};
+$('spd').onchange=()=>{if(timer){stop();$('play').click()}};
+$('next').onclick=()=>{stop();t=Math.min(S[which].end,t+1);render()};
+$('prev').onclick=()=>{stop();t=Math.max(0,t-1);render()};
+$('slider').oninput=e=>{stop();t=+e.target.value;render()};
+$('which').onchange=e=>{which=+e.target.value;stop();build()};
+['ga','gb'].forEach((id,i)=>$(id).onclick=e=>{const sv=e.currentTarget.querySelector('svg'),r=sv.getBoundingClientRect();
+ which=i;$('which').value=i;stop();t=Math.max(0,Math.min(S[i].end,Math.floor((e.clientX-r.left-10)/30)));build()});
+$('t1').onclick=()=>load(1);$('t2').onclick=()=>load(2);
+load(1);
+</script></body></html>
